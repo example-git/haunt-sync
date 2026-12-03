@@ -50,7 +50,7 @@ last-write-wins replacement.
 
 Private message archives store independent `archive-chunk:<scope>:<chunk-hash>`
 vaults, where scope is `full` or `server:<origin-hash>`. The chunk hash is SHA-256
-of the local archive identity; message metadata remains inside the ciphertext.
+of the local archive identity; the newest message timestamp is supplied separately for retention.
 Permissions and encryption keys follow the corresponding settings scope, with
 distinct authenticated data for every chunk and revision. Clients gzip at most
 100 rows per chunk and process chunks individually. Explicit archive deletions
@@ -65,7 +65,14 @@ Clients persist per-chunk revision/digest checkpoints and advance the cursor onl
 after processing a page set. A separate observed-sequence checkpoint is saved
 atomically with each chunk acknowledgement, detecting rollback even between a
 partial upload and the next scan. Interrupted uploads retain completed checkpoints.
-No aggregate archive-size cap or whole-history manifest is required.
+An account-wide 100 MiB ciphertext budget covers every full and per-server vault.
+DM messages, decoded payloads and image retrieval secrets use `dm-chunk:` vaults
+and the same feed with `kind=dm`. Account state and delivery bindings remain in
+protected settings vaults. Eviction uses each chunk's newest message time, or
+its last write time for older clients. Unmatched DM image or decode records are
+evicted first. Eviction advances both the revision and change cursor. A GET of
+an evicted range returns `evicted: true` and its `pruned_through` timestamp.
+No user files or community-server attachments are deleted.
 
 Password changes and recovery start with `paged_vaults: true`. The service records
 starting revisions; `GET /v1/recovery/{challenge}/vault` returns one pending vault,
@@ -76,7 +83,7 @@ starting revisions under the account lock, then atomically replaces all payloads
 advances their change sequences, rotates credentials and revokes old devices.
 Staging expires after 15 idle minutes. Abandoned stages never
 change current vaults and expire with their challenge. Legacy inline migrations
-retain their 256-vault/128 MiB request bounds; paged migrations have no such
+retain their 256-vault count and bounded request body; paged migrations have no such
 aggregate request or vault-count limit.
 
 `GET /v1/vault/{scope}?known_revision=N` returns

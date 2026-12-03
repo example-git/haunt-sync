@@ -105,3 +105,19 @@ CREATE TABLE IF NOT EXISTS recovery_vaults (
  ciphertext jsonb,
  PRIMARY KEY(challenge_id,scope)
 );
+
+-- Evicted archive rows retain their revision and age so offline writers cannot
+-- resurrect the same history. A newer message can reopen a previously cut range.
+ALTER TABLE vaults ALTER COLUMN ciphertext DROP NOT NULL;
+ALTER TABLE vaults ADD COLUMN IF NOT EXISTS history_time bigint;
+ALTER TABLE vaults ADD COLUMN IF NOT EXISTS pruned_through bigint;
+ALTER TABLE vaults ADD COLUMN IF NOT EXISTS payload_bytes bigint GENERATED ALWAYS AS
+ (coalesce(octet_length(ciphertext->>'data')::bigint * 3 / 4, 0)) STORED;
+
+ALTER TABLE recovery_batches ADD COLUMN IF NOT EXISTS staged_bytes bigint;
+UPDATE recovery_batches b SET staged_bytes=(
+ SELECT coalesce(sum(octet_length(v.ciphertext->>'data')::bigint * 3 / 4),0)
+ FROM recovery_vaults v WHERE v.challenge_id=b.challenge_id
+) WHERE b.staged_bytes IS NULL;
+ALTER TABLE recovery_batches ALTER COLUMN staged_bytes SET DEFAULT 0;
+ALTER TABLE recovery_batches ALTER COLUMN staged_bytes SET NOT NULL;

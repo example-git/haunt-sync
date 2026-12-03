@@ -13,6 +13,10 @@ func TestArchiveVaultScopes(t *testing.T) {
 		allowed      bool
 	}{
 		{"full", "archive:full", true},
+		{one, "dm-chunk:" + one + ":" + strings.Repeat("c", 43), true},
+		{one, "dm-chunk:" + two + ":" + strings.Repeat("c", 43), false},
+		{one, "dm-chunk:full:" + strings.Repeat("c", 43), false},
+		{"full", "dm-chunk:full:short", false},
 		{"full", "archive-chunk:full:" + strings.Repeat("c", 43), true},
 		{one, "archive-chunk:" + one + ":" + strings.Repeat("c", 43), true},
 		{one, "archive-chunk:" + two + ":" + strings.Repeat("c", 43), false},

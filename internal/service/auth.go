@@ -9,6 +9,7 @@ import (
 	"github.com/bytemare/opaque"
 	"github.com/example-git/haunt-sync/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -48,8 +49,8 @@ func (c Ciphertext) validate(maximum int) error {
 	if c.Version != 1 || err != nil || len(nonce) != 12 || len(c.Data) > maximum {
 		return problem(400, "invalid_ciphertext")
 	}
-	data, err := base64.RawURLEncoding.DecodeString(c.Data)
-	if err != nil || len(data) < 16 {
+	n, err := io.Copy(io.Discard, base64.NewDecoder(base64.RawURLEncoding, strings.NewReader(c.Data)))
+	if err != nil || n < 16 {
 		return problem(400, "invalid_ciphertext")
 	}
 	return nil

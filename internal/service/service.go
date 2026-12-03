@@ -173,7 +173,7 @@ func (s *Service) Handler() http.Handler {
 		return nil
 	})
 	s.route(mux, "GET /v1/config", func(w http.ResponseWriter, r *http.Request) error {
-		write(w, 200, map[string]any{"protocol": protocol.Version, "issuer": s.Config.Issuer, "server_identity": string(protocol.ServerIdentity(s.Config.Issuer)), "key_stretching": map[string]int{"iterations": 3, "memory": 65536, "parallelism": 4}, "max_backup_bytes": 32 << 20, "encryption_key_derivation": "password-keyword-argon2id-v1", "browser_authorization": "desktop-key-pairing-v1"})
+		write(w, 200, map[string]any{"protocol": protocol.Version, "issuer": s.Config.Issuer, "server_identity": string(protocol.ServerIdentity(s.Config.Issuer)), "key_stretching": map[string]int{"iterations": 3, "memory": 65536, "parallelism": 4}, "max_backup_bytes": accountQuota, "rolling_history": true, "encryption_key_derivation": "password-keyword-argon2id-v1", "browser_authorization": "desktop-key-pairing-v1"})
 		return nil
 	})
 	s.route(mux, "POST /v1/auth/register/start", s.registrationStart)

@@ -20,10 +20,10 @@ wrap recovery material and encrypt full or per-origin snapshots with
 AES-256-GCM. Ciphertexts authenticate the account, issuer, scope, and revision.
 
 Private message archives use the corresponding full or per-origin key, with
-an `archive-chunk:` scope, opaque chunk identifier and revision in authenticated
+an `archive-chunk:` or `dm-chunk:` scope, opaque chunk identifier and revision in authenticated
 data. Scoped devices can access only their origin's archive and change list.
 Archives contain client-compressed text and message metadata; the service
-receives ciphertext and observes chunk sizes and update timing. Password changes
+receives ciphertext and observes chunk sizes, retention timestamps and update timing. Password changes
 and recovery re-encrypt every chunk under the new root-derived key, with the same
 atomic commit as settings. Change cursors and per-chunk revisions omit unchanged
 ciphertext; clients reject backwards revisions against their local checkpoints.
@@ -129,8 +129,10 @@ Data that exists only on the lost sync instance cannot be recovered. Sync keeps
 current encrypted state, not archival history; users still need deliberate
 encrypted client backups for disaster recovery.
 
-Individual encrypted payloads have a 20 MiB plaintext limit, and vault/staging
-uploads have a 32 MiB HTTP body limit. Archive chunks contain at most 100 messages
-and at most 12 MiB of encoded compressed data. These limits do not cap the total
-archive. The legacy inline credential-migration endpoint retains its 128 MiB
-request limit; current clients use staged migration.
+Each account has 100 MiB for current encrypted vault payloads across all devices
+and delegated scopes. The byte count includes AES-GCM tags and excludes base64
+transport encoding, database metadata and temporary key-rotation staging.
+Vault writes expire the oldest history chunks as needed. A small revision and
+cutoff record prevents an offline device from uploading the expired range again.
+Settings, credentials, DM ratchets and replay-protection bindings are protected.
+If those alone exceed the budget, the service rejects the write atomically.

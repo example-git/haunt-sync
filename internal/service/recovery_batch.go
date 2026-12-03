@@ -101,13 +101,13 @@ func (s *Service) recoveryStage(w http.ResponseWriter, r *http.Request) error {
 		Ciphertext Ciphertext `json:"ciphertext"`
 		Previous   string     `json:"previous_hash"`
 	}
-	if err := decode(w, r, &input, 32<<20); err != nil {
+	if err := decode(w, r, &input, maxVaultRequest); err != nil {
 		return err
 	}
 	if input.Expected < 1 || input.Expected > 1<<52 || !identifier.MatchString(input.Previous) {
 		return problem(400, "invalid_migration")
 	}
-	if err := input.Ciphertext.validate(30 << 20); err != nil {
+	if err := input.Ciphertext.validate(maxVaultEncoded); err != nil {
 		return err
 	}
 	tx, device, cursor, digest, err := s.recoveryBatch(r)
@@ -133,15 +133,19 @@ func (s *Service) recoveryStage(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		ciphertext, _ := json.Marshal(input.Ciphertext)
-		tag, err := tx.Exec(r.Context(), `UPDATE recovery_vaults m SET ciphertext=$4 FROM vaults v WHERE m.challenge_id=$1 AND m.scope=$2 AND m.expected_revision=$3 AND v.account_id=$5 AND v.scope=m.scope AND v.revision=m.expected_revision`, r.PathValue("challenge"), scope, input.Expected, ciphertext, device.AccountID)
+		tag, err := tx.Exec(r.Context(), `UPDATE recovery_vaults m SET ciphertext=$4 FROM vaults v WHERE m.challenge_id=$1 AND m.scope=$2 AND m.expected_revision=$3 AND v.account_id=$5 AND v.scope=m.scope AND v.revision=m.expected_revision AND v.ciphertext IS NOT NULL`, r.PathValue("challenge"), scope, input.Expected, ciphertext, device.AccountID)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() != 1 {
 			return problem(409, "migration_conflict")
 		}
-		if _, err = tx.Exec(r.Context(), `UPDATE recovery_batches SET cursor=$2,digest=$3 WHERE challenge_id=$1`, r.PathValue("challenge"), scope, nextHash); err != nil {
+		updated, err := tx.Exec(r.Context(), `UPDATE recovery_batches SET cursor=$2,digest=$3,staged_bytes=staged_bytes+$4 WHERE challenge_id=$1 AND staged_bytes+$4<=$5`, r.PathValue("challenge"), scope, nextHash, int64(len(input.Ciphertext.Data))*3/4, int64(accountQuota))
+		if err != nil {
 			return err
+		}
+		if updated.RowsAffected() != 1 {
+			return problem(413, "sync_recovery_exceeds_100_mib")
 		}
 	}
 	if err = tx.Commit(r.Context()); err != nil {

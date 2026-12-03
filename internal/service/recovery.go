@@ -67,7 +67,7 @@ func (s *Service) recoveryStart(w http.ResponseWriter, r *http.Request) error {
 		if _, err = tx.Exec(r.Context(), `INSERT INTO recovery_batches(challenge_id,digest) VALUES($1,$2)`, id, base64.RawURLEncoding.EncodeToString(hash("haunt-sync-migration-v1"))); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(r.Context(), `INSERT INTO recovery_vaults(challenge_id,scope,expected_revision) SELECT $1,scope,revision FROM vaults WHERE account_id=$2`, id, device.AccountID); err != nil {
+		if _, err = tx.Exec(r.Context(), `INSERT INTO recovery_vaults(challenge_id,scope,expected_revision) SELECT $1,scope,revision FROM vaults WHERE account_id=$2 AND ciphertext IS NOT NULL`, id, device.AccountID); err != nil {
 			return err
 		}
 		if err = tx.Commit(r.Context()); err != nil {
@@ -79,7 +79,7 @@ func (s *Service) recoveryStart(w http.ResponseWriter, r *http.Request) error {
 	if _, err = s.Pool.Exec(r.Context(), `INSERT INTO challenges(id,kind,username,account_id,credential_id,proof_key,expires_at) VALUES($1,'recovery',$2,$3,$4,$5,clock_timestamp()+interval '2 minutes')`, id, name, device.AccountID, credentialID, public); err != nil {
 		return err
 	}
-	rows, err := s.Pool.Query(r.Context(), `SELECT scope,revision,ciphertext FROM vaults WHERE account_id=$1 ORDER BY scope`, device.AccountID)
+	rows, err := s.Pool.Query(r.Context(), `SELECT scope,revision,ciphertext FROM vaults WHERE account_id=$1 AND ciphertext IS NOT NULL ORDER BY scope`, device.AccountID)
 	if err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func (s *Service) recoveryFinish(w http.ResponseWriter, r *http.Request) error {
 			Ciphertext Ciphertext `json:"ciphertext"`
 		} `json:"vaults"`
 	}
-	if err = decode(w, r, &input, 128<<20); err != nil {
+	if err = decode(w, r, &input, maxVaultRequest+(1<<20)); err != nil {
 		return err
 	}
 	if !identifier.MatchString(input.Challenge) || len(input.Proof) > 8192 {
@@ -223,7 +223,7 @@ func (s *Service) recoveryFinish(w http.ResponseWriter, r *http.Request) error {
 				if err = vaultScope(Device{Scope: "full"}, vault.Scope); err != nil {
 					return err
 				}
-				if err = vault.Ciphertext.validate(30 << 20); err != nil {
+				if err = vault.Ciphertext.validate(maxVaultEncoded); err != nil {
 					return err
 				}
 				seen[vault.Scope] = true
@@ -260,7 +260,7 @@ func (s *Service) recoveryFinish(w http.ResponseWriter, r *http.Request) error {
 			return problem(403, "invalid_migration_proof")
 		}
 		var count int
-		if err = tx.QueryRow(r.Context(), `SELECT count(*) FROM vaults WHERE account_id=$1`, device.AccountID).Scan(&count); err != nil {
+		if err = tx.QueryRow(r.Context(), `SELECT count(*) FROM vaults WHERE account_id=$1 AND ciphertext IS NOT NULL`, device.AccountID).Scan(&count); err != nil {
 			return err
 		}
 		if input.Staged {
@@ -269,13 +269,13 @@ func (s *Service) recoveryFinish(w http.ResponseWriter, r *http.Request) error {
 			if err = tx.QueryRow(r.Context(), `SELECT count(*) FROM recovery_vaults WHERE challenge_id=$1 AND ciphertext IS NOT NULL`, input.Challenge).Scan(&staged); err != nil {
 				return err
 			}
-			if err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM vaults v LEFT JOIN recovery_vaults m ON m.challenge_id=$2 AND m.scope=v.scope WHERE v.account_id=$1 AND (m.scope IS NULL OR m.ciphertext IS NULL OR m.expected_revision<>v.revision))`, device.AccountID, input.Challenge).Scan(&mismatch); err != nil {
+			if err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM vaults v LEFT JOIN recovery_vaults m ON m.challenge_id=$2 AND m.scope=v.scope WHERE v.account_id=$1 AND v.ciphertext IS NOT NULL AND (m.scope IS NULL OR m.ciphertext IS NULL OR m.expected_revision<>v.revision))`, device.AccountID, input.Challenge).Scan(&mismatch); err != nil {
 				return err
 			}
 			if staged != count || mismatch {
 				return problem(409, "migration_conflict")
 			}
-			if _, err = tx.Exec(r.Context(), `UPDATE vaults v SET revision=v.revision+1,ciphertext=m.ciphertext,updated_at=clock_timestamp() FROM recovery_vaults m WHERE m.challenge_id=$2 AND v.account_id=$1 AND v.scope=m.scope`, device.AccountID, input.Challenge); err != nil {
+			if _, err = tx.Exec(r.Context(), `UPDATE vaults v SET revision=v.revision+1,ciphertext=m.ciphertext,history_time=CASE WHEN starts_with(v.scope,'archive-chunk:') THEN coalesce(v.history_time,(extract(epoch FROM v.updated_at)*1000)::bigint) ELSE v.history_time END,updated_at=clock_timestamp() FROM recovery_vaults m WHERE m.challenge_id=$2 AND v.account_id=$1 AND v.scope=m.scope`, device.AccountID, input.Challenge); err != nil {
 				return err
 			}
 		} else {
@@ -284,7 +284,7 @@ func (s *Service) recoveryFinish(w http.ResponseWriter, r *http.Request) error {
 			}
 			for _, vault := range *input.Vaults {
 				ciphertext, _ := json.Marshal(vault.Ciphertext)
-				tag, e := tx.Exec(r.Context(), `UPDATE vaults SET revision=revision+1,ciphertext=$3,updated_at=clock_timestamp() WHERE account_id=$1 AND scope=$2 AND revision=$4`, device.AccountID, vault.Scope, ciphertext, vault.Expected)
+				tag, e := tx.Exec(r.Context(), `UPDATE vaults SET revision=revision+1,ciphertext=$3,history_time=CASE WHEN starts_with(scope,'archive-chunk:') THEN coalesce(history_time,(extract(epoch FROM updated_at)*1000)::bigint) ELSE history_time END,updated_at=clock_timestamp() WHERE account_id=$1 AND scope=$2 AND revision=$4 AND ciphertext IS NOT NULL`, device.AccountID, vault.Scope, ciphertext, vault.Expected)
 				if e != nil {
 					return e
 				}
@@ -297,13 +297,16 @@ func (s *Service) recoveryFinish(w http.ResponseWriter, r *http.Request) error {
 		if err = tx.QueryRow(r.Context(), `SELECT vault_sequence FROM accounts WHERE id=$1`, device.AccountID).Scan(&sequence); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(r.Context(), `WITH numbered AS (SELECT scope,row_number() OVER (ORDER BY scope) AS position FROM vaults WHERE account_id=$1) UPDATE vaults v SET change_sequence=$2+n.position FROM numbered n WHERE v.account_id=$1 AND v.scope=n.scope`, device.AccountID, sequence); err != nil {
+		if _, err = tx.Exec(r.Context(), `WITH numbered AS (SELECT scope,row_number() OVER (ORDER BY scope) AS position FROM vaults WHERE account_id=$1 AND ciphertext IS NOT NULL) UPDATE vaults v SET change_sequence=$2+n.position FROM numbered n WHERE v.account_id=$1 AND v.scope=n.scope`, device.AccountID, sequence); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(r.Context(), `UPDATE accounts SET vault_sequence=vault_sequence+$2 WHERE id=$1`, device.AccountID, count); err != nil {
 			return err
 		}
 
+		if err = rollHistory(r.Context(), tx, device.AccountID); err != nil {
+			return err
+		}
 		recovery, _ := json.Marshal(input.RecoveryWrapped)
 		if _, err = tx.Exec(r.Context(), `UPDATE accounts SET recovery_wrapped_key=$2,recovery_public_key=$3 WHERE id=$1`, device.AccountID, recovery, input.RecoveryPublic); err != nil {
 			return err

@@ -37,6 +37,9 @@ func (s *Service) archiveChanges(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	prefix := "archive-chunk:" + scope + ":"
+	if r.URL.Query().Get("kind") == "dm" {
+		prefix = "dm-chunk:" + scope + ":"
+	}
 	rows, err := s.Pool.Query(r.Context(), `SELECT scope,revision,change_sequence FROM vaults WHERE account_id=$1 AND starts_with(scope,$2) AND change_sequence>$3 AND change_sequence<=$4 ORDER BY change_sequence LIMIT 200`, device.AccountID, prefix, after, through)
 	if err != nil {
 		return err
@@ -62,6 +65,6 @@ func (s *Service) archiveChanges(w http.ResponseWriter, r *http.Request) error {
 	if len(entries) == 200 {
 		next = entries[len(entries)-1].Sequence
 	}
-	write(w, 200, map[string]any{"entries": entries, "cursor": next, "through": through})
+	write(w, 200, map[string]any{"rolling_history": true, "entries": entries, "cursor": next, "through": through})
 	return nil
 }
