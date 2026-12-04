@@ -70,7 +70,8 @@ Coordinated container verification lives in the
 [Haunt hub](https://github.com/example-git/haunt). It builds the exact pinned
 sync and client commits, runs the real browser protocol suite, checks the
 all-in-one image on amd64 and arm64, and verifies restart and tunnel-mode
-behavior.
+behavior. The restart fixture supplies a synthetic Quick Tunnel address. The
+bundle and browser fixture share a loopback-only Docker network namespace.
 
 This repository's CI intentionally provides fast standalone feedback. Changes
 to `Dockerfile`, `compose*.yml`, `deploy/`, `mail-relay/`, or cross-client

@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { describe, it, expect } from "vitest";
+import { afterAll, beforeAll, describe, it, expect, vi } from "vitest";
 import { SyncService, saveSession, forgetSession } from "../packages/browser/src/sync/service";
 import { proofKeys, random } from "../packages/browser/src/sync/crypto";
 
@@ -7,8 +7,20 @@ import { SyncEngine } from "../packages/browser/src/sync/engine";
 
 const keyword = "synthetic private sync keyword";
 const issuer = process.env.HAUNT_SYNC_BUNDLE_ISSUER;
-describe.skipIf(!issuer)("single-container Nexus public HTTPS", () => {
-  it("registers, encrypts and restores a snapshot through its own cloudflared and private database", async () => {
+describe.skipIf(!issuer)("single-container Nexus on isolated loopback", () => {
+  beforeAll(() => {
+    expect(issuer).toMatch(/^https:\/\/fixture-[a-f0-9]{24}\.trycloudflare\.com$/);
+    const send = globalThis.fetch;
+    // The client still signs requests for the advertised issuer. Only their
+    // transport goes directly to Nexus inside the shared, offline namespace.
+    vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+      const url = new URL(input);
+      if (url.origin !== issuer) throw Error("Unexpected bundle test origin");
+      return send("http://127.0.0.1:8090" + url.pathname + url.search, init);
+    });
+  });
+  afterAll(() => vi.unstubAllGlobals());
+  it("registers, encrypts and restores a snapshot through the bundled service and private database", async () => {
     const service = new SyncService(issuer!);
     const username = "bundle-check",
       password = "synthetic bundle master " + random();
